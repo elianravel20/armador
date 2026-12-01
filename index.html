@@ -54,12 +54,8 @@ audio{width:100%;margin-top:8px}
 <div><label for="quality">Calidad</label>
 <select id="quality"><option value="1080">1080p</option><option value="720">720p (más rápido)</option></select></div>
 </div>
-<div class="row">
-<div><label for="subs">Subtítulos</label>
-<select id="subs"><option value="1">Sí</option><option value="0">No</option></select></div>
-<div><label for="clean">Limpiar audio de CapCut</label>
-<select id="clean"><option value="1">Sí</option><option value="0">No</option></select></div>
-</div>
+<label for="clean">Limpiar audio de CapCut (acortar pausas largas)</label>
+<select id="clean"><option value="1">Sí</option><option value="0">No</option></select>
 <details style="margin-top:14px"><summary>Voz de Google (opcional)</summary>
 <label for="key">Clave de API de Google</label>
 <input id="key" type="password" autocomplete="off" placeholder="Pegá acá tu clave">
@@ -116,7 +112,14 @@ audio{width:100%;margin-top:8px}
 
 <section>
 <h2><b>4</b>Vista previa</h2>
-<button id="playPrev">▶ Reproducir</button><button id="stopPrev">■ Parar</button>
+<div class="row">
+<div><label for="subs">Subtítulos</label>
+<select id="subs"><option value="1">Sí</option><option value="0">No</option></select></div>
+<div><label for="anim">Movimiento de las imágenes</label>
+<select id="anim"><option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.5">Más movimiento</option></select></div>
+</div>
+<button class="main" id="playPrev">▶ Reproducir</button><button id="stopPrev">■ Parar</button>
+<div class="msg" id="prevMsg"></div>
 <canvas id="prev" width="640" height="360"></canvas>
 </section>
 
@@ -446,10 +449,10 @@ function renderGrid() {
 }
 async function moveImg(dir) {
   const j = selImg + dir; if (selImg < 0 || j < 0 || j >= S.imgs.length) return;
-  [S.imgs[selImg], S.imgs[j]] = [S.imgs[j], S.imgs[selImg]]; selImg = j; await saveOrder(); renderGrid(); bmpCache.clear();
+  [S.imgs[selImg], S.imgs[j]] = [S.imgs[j], S.imgs[selImg]]; selImg = j; await saveOrder(); renderGrid(); clearBmps();
 }
 async function removeImg() {
-  if (selImg < 0) return; const [im] = S.imgs.splice(selImg, 1); await DB.del('imgs', im.id); selImg = -1; await saveOrder(); renderGrid(); bmpCache.clear(); planCheck();
+  if (selImg < 0) return; const [im] = S.imgs.splice(selImg, 1); await DB.del('imgs', im.id); selImg = -1; await saveOrder(); renderGrid(); clearBmps(); planCheck();
 }
 
 /* ---------- Plan ---------- */
@@ -510,25 +513,28 @@ function planCheck() {
 }
 
 /* ---------- Dibujo ---------- */
-const bmpCache = new Map();
-async function getBmp(i) {
-  if (i < 0 || i >= S.imgs.length) return null;
+const bmpCache = new Map(), bmpReady = new Map();
+function getBmp(i) {
+  if (i < 0 || i >= S.imgs.length) return Promise.resolve(null);
   if (bmpCache.has(i)) return bmpCache.get(i);
-  const p = createImageBitmap(S.imgs[i].blob); bmpCache.set(i, p);
+  const p = createImageBitmap(S.imgs[i].blob).then(b => { if (bmpCache.get(i) === p) bmpReady.set(i, b); return b; }).catch(() => null);
+  bmpCache.set(i, p);
   return p;
 }
-function keepCache(i) { for (const [k, p] of bmpCache) if (k < i - 1 || k > i + 2) { bmpCache.delete(k); p.then(b => b && b.close && b.close()).catch(() => {}); } }
+function keepCache(i) { for (const [k, p] of bmpCache) if (k < i - 1 || k > i + 2) { bmpCache.delete(k); bmpReady.delete(k); p.then(b => b && b.close && b.close()).catch(() => {}); } }
+function clearBmps() { for (const p of bmpCache.values()) p.then(b => b && b.close && b.close()).catch(() => {}); bmpCache.clear(); bmpReady.clear(); }
 function drawShot(cx, b, W, H, sh, t, alpha) {
   const p = Math.max(0, Math.min(1.08, (t - sh.start) / Math.max(0.1, sh.end - sh.start)));
-  let z = 1.12, ox = 0, oy = 0;
+  const k = parseFloat(cfg('anim')) || 1, Z = 0.18 * k, P = 0.12 * k, zp = 1 + P * 0.9;
+  let z = zp, ox = 0, oy = 0;
   switch (sh.mov) {
-    case 'acercar': z = 1 + 0.12 * p; break;
-    case 'alejar': z = 1.13 - 0.12 * p; break;
-    case 'izquierda': ox = (0.5 - p) * 0.08; break;
-    case 'derecha': ox = (p - 0.5) * 0.08; break;
-    case 'subir': oy = (0.5 - p) * 0.08; break;
-    case 'bajar': oy = (p - 0.5) * 0.08; break;
-    default: z = 1.02;
+    case 'acercar': z = 1 + Z * p; break;
+    case 'alejar': z = 1 + Z * (1 - p) + 0.01; break;
+    case 'izquierda': ox = (0.5 - p) * P; break;
+    case 'derecha': ox = (p - 0.5) * P; break;
+    case 'subir': oy = (0.5 - p) * P; break;
+    case 'bajar': oy = (p - 0.5) * P; break;
+    default: z = 1.03;
   }
   const s0 = Math.max(W / b.width, H / b.height) * z, w = b.width * s0, h = b.height * s0;
   cx.globalAlpha = alpha; cx.drawImage(b, (W - w) / 2 + ox * W, (H - h) / 2 + oy * H, w, h); cx.globalAlpha = 1;
@@ -562,9 +568,9 @@ async function renderFrame(cx, W, H, shots, t, wait) {
   if (!shots.length) return;
   const i = shotAt(shots, t), sh = shots[i], lt = t - sh.start;
   getBmp(i + 1); keepCache(i);
-  const cur = wait ? await getBmp(i) : await Promise.race([getBmp(i), Promise.resolve(null)]);
+  const cur = wait ? await getBmp(i) : (getBmp(i), bmpReady.get(i));
   if (sh.tr > 0 && lt < sh.tr && i > 0) {
-    const prev = wait ? await getBmp(i - 1) : await Promise.race([getBmp(i - 1), Promise.resolve(null)]);
+    const prev = wait ? await getBmp(i - 1) : (getBmp(i - 1), bmpReady.get(i - 1));
     if (prev) drawShot(cx, prev, W, H, shots[i - 1], t, 1);
     if (cur) drawShot(cx, cur, W, H, sh, t, lt / sh.tr);
   } else if (cur) drawShot(cx, cur, W, H, sh, t, 1);
@@ -577,15 +583,18 @@ const dims = () => { const q = cfg('quality') === '720' ? 720 : 1080, l = Math.r
 let prevRun = 0;
 function sizePrev() { const [W, H] = dims(), c = $('#prev'), k = 640 / Math.max(W, H); c.width = Math.round(W * k); c.height = Math.round(H * k); if (H > W) c.style.maxWidth = '300px'; else c.style.maxWidth = ''; }
 async function playPrev() {
-  if (!S.imgs.length) return;
+  if (!S.imgs.length) return setMsg('prevMsg', 'Primero agregá las imágenes (paso 2).', 'bad');
   sizePrev(); const run = ++prevRun, { shots } = schedule(), c = $('#prev'), cx = c.getContext('2d'), a = $('#voiceAudio');
-  const hasA = !!S.pcm; if (hasA) { a.currentTime = 0; a.play().catch(() => {}); }
+  setMsg('prevMsg', (S.pcm ? '' : 'Sin audio todavía: la vista previa pasa las imágenes sola. ') + (S.sents.length ? '' : (cfg('subs') === '1' ? 'Para ver subtítulos pegá el guion en el paso 1.' : '')));
+  clearBmps(); await renderFrame(cx, c.width, c.height, shots, 0, true);
+  const hasA = !!S.pcm;
+  if (hasA) { a.currentTime = 0; try { await a.play(); } catch (e) { setMsg('prevMsg', 'Tocá de nuevo Reproducir para que suene el audio.', 'bad'); } }
   const t0 = performance.now();
   const loop = async () => {
     if (run !== prevRun) return;
     const t = hasA ? a.currentTime : (performance.now() - t0) / 1000;
     await renderFrame(cx, c.width, c.height, shots, t, false);
-    if (hasA ? !a.ended : t < (S.dur || S.imgs.length * 5)) requestAnimationFrame(loop);
+    if (hasA ? !a.ended && !a.paused : t < (S.dur || S.imgs.length * 5)) requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
 }
@@ -640,7 +649,7 @@ async function exportVideo() {
     const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { err = e; } });
     venc.configure(v.c);
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d');
-    bmpCache.clear(); const tStart = performance.now();
+    clearBmps(); const tStart = performance.now();
     for (let f = 0; f < total; f++) {
       const t = f / fps;
       await renderFrame(cx, W, H, shots, t, true);
@@ -667,7 +676,7 @@ async function exportVideo() {
 /* ---------- Inicio ---------- */
 async function init() {
   try { await DB.open(); } catch (e) { setMsg('cfgMsg', 'Este navegador no deja guardar datos: si se recarga, se pierde lo cargado.', 'bad'); }
-  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'format', 'quality']) {
+  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'anim', 'format', 'quality']) {
     const v = LS.get(id, null); if (v !== null) $('#' + id).value = v;
     $('#' + id).addEventListener('change', () => { LS.set(id, cfg(id)); if (id === 'format' || id === 'quality') sizePrev(); });
   }
@@ -691,7 +700,11 @@ async function init() {
 }
 function updChars() { const n = cfg('guion').length; $('#chars').textContent = n.toLocaleString('es') + ' caracteres · unos ' + Math.max(0, Math.round(n / 920)) + ' min de audio'; }
 let tG, tP;
-$('#guion').addEventListener('input', () => { updChars(); clearTimeout(tG); tG = setTimeout(() => DB.set('kv', 'guion', cfg('guion')), 500); });
+$('#guion').addEventListener('input', () => { updChars(); clearTimeout(tG); tG = setTimeout(retime, 700); });
+async function retime() {
+  await DB.set('kv', 'guion', cfg('guion'));
+  if (S.pcm && S.audioSrc && S.audioSrc.kind !== 'tts') { S.sents = estimateTimes(splitText(cfg('guion')), S.pcm, S.rate); await DB.set('kv', 'sents', S.sents); if (S.sents.length) setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}. Subtítulos ajustados al guion.`, 'ok'); planCheck(); }
+}
 $('#plan').addEventListener('input', () => { clearTimeout(tP); tP = setTimeout(() => { DB.set('kv', 'plan', cfg('plan')); planCheck(); }, 400); });
 $('#loadVoices').onclick = loadVoices;
 $('#testVoice').onclick = testVoice;
@@ -699,7 +712,7 @@ $('#genVoice').onclick = genVoice;
 $('#ownAudio').onchange = e => { useOwnAudio(e.target.files); e.target.value = ''; };
 $('#dlAudio').onclick = () => { const a = document.createElement('a'); a.href = audioUrl; a.download = 'voz.wav'; document.body.append(a); a.click(); a.remove(); };
 $('#files').onchange = e => { if (!busyImgs) addFiles(e.target.files); e.target.value = ''; };
-$('#clearImgs').onclick = async () => { if ($('#clearImgs').dataset.c !== '1') { $('#clearImgs').dataset.c = '1'; $('#clearImgs').textContent = 'Tocá de nuevo para confirmar'; setTimeout(() => { $('#clearImgs').dataset.c = ''; $('#clearImgs').textContent = 'Quitar todas'; }, 3000); return; } S.imgs = []; selImg = -1; await DB.clear('imgs'); await saveOrder(); renderGrid(); bmpCache.clear(); $('#clearImgs').dataset.c = ''; $('#clearImgs').textContent = 'Quitar todas'; setMsg('imgMsg', 'Imágenes quitadas.'); planCheck(); };
+$('#clearImgs').onclick = async () => { if ($('#clearImgs').dataset.c !== '1') { $('#clearImgs').dataset.c = '1'; $('#clearImgs').textContent = 'Tocá de nuevo para confirmar'; setTimeout(() => { $('#clearImgs').dataset.c = ''; $('#clearImgs').textContent = 'Quitar todas'; }, 3000); return; } S.imgs = []; selImg = -1; await DB.clear('imgs'); await saveOrder(); renderGrid(); clearBmps(); $('#clearImgs').dataset.c = ''; $('#clearImgs').textContent = 'Quitar todas'; setMsg('imgMsg', 'Imágenes quitadas.'); planCheck(); };
 $('#mvL').onclick = () => moveImg(-1); $('#mvR').onclick = () => moveImg(1); $('#rmImg').onclick = removeImg;
 $('#playPrev').onclick = playPrev; $('#stopPrev').onclick = stopPrev;
 $('#exportBtn').onclick = exportVideo;
@@ -707,7 +720,7 @@ $('#resetBtn').onclick = async () => {
   const b = $('#resetBtn');
   if (b.dataset.c !== '1') { b.dataset.c = '1'; b.textContent = 'Tocá de nuevo para borrar todo'; setTimeout(() => { b.dataset.c = ''; b.textContent = 'Empezar de cero'; }, 3000); return; }
   b.dataset.c = ''; b.textContent = 'Empezar de cero'; stopPrev();
-  S.imgs = []; S.sents = []; S.pcm = null; S.dur = 0; selImg = -1; bmpCache.clear();
+  S.imgs = []; S.sents = []; S.pcm = null; S.dur = 0; selImg = -1; clearBmps();
   await DB.clear('imgs'); for (const k of ['order', 'audio', 'sents', 'guion', 'plan']) await DB.del('kv', k);
   $('#guion').value = ''; $('#plan').value = ''; $('#voiceAudio').hidden = true; $('#dlAudio').hidden = true; $('#dlVideo').hidden = true;
   updChars(); renderGrid(); planCheck(); setMsg('voiceMsg', ''); setMsg('imgMsg', ''); setMsg('expMsg', ''); setMsg('resetMsg', 'Listo, todo en blanco.', 'ok');
