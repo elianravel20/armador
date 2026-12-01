@@ -41,13 +41,22 @@ audio{width:100%;margin-top:8px}
 <body>
 <header>
 <h1>Armador</h1>
-<p>Voz de Google, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
+<p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
 
 <section>
 <details id="cfgBox">
 <summary>⚙️ Configuración</summary>
+<div class="row">
+<div><label for="format">Formato</label>
+<select id="format"><option value="largo">Largo 16:9</option><option value="short">Short 9:16</option></select></div>
+<div><label for="quality">Calidad</label>
+<select id="quality"><option value="1080">1080p</option><option value="720">720p (más rápido)</option></select></div>
+</div>
+<label for="subs">Subtítulos</label>
+<select id="subs"><option value="1">Sí</option><option value="0">No</option></select>
+<details style="margin-top:14px"><summary>Voz de Google (opcional)</summary>
 <label for="key">Clave de API de Google</label>
 <input id="key" type="password" autocomplete="off" placeholder="Pegá acá tu clave">
 <div class="row">
@@ -60,30 +69,22 @@ audio{width:100%;margin-top:8px}
 <select id="voice"><option value="">Primero cargá las voces</option></select>
 <button id="loadVoices">Cargar voces</button><button id="testVoice">Probar voz</button>
 <audio id="testAudio" controls hidden></audio>
-<div class="row">
-<div><label for="pause">Pausa entre frases</label>
-<select id="pause"><option value="0.2">Corta</option><option value="0.35" selected>Normal</option><option value="0.5">Larga</option></select></div>
-<div><label for="subs">Subtítulos</label>
-<select id="subs"><option value="1">Sí</option><option value="0">No</option></select></div>
-</div>
-<div class="row">
-<div><label for="format">Formato</label>
-<select id="format"><option value="largo">Largo 16:9</option><option value="short">Short 9:16</option></select></div>
-<div><label for="quality">Calidad</label>
-<select id="quality"><option value="1080">1080p</option><option value="720">720p (más rápido)</option></select></div>
-</div>
+<label for="pause">Pausa entre frases</label>
+<select id="pause"><option value="0.2">Corta</option><option value="0.35" selected>Normal</option><option value="0.5">Larga</option></select>
+</details>
 <div class="msg" id="cfgMsg"></div>
 </details>
 </section>
 
 <section>
-<h2><b>1</b>Guion y voz</h2>
+<h2><b>1</b>Guion y audio</h2>
 <label for="guion">Pegá el guion completo (todos los bloques seguidos)</label>
 <textarea id="guion" placeholder="Pegá acá el texto..."></textarea>
 <small id="chars">0 caracteres</small><br>
-<button class="main" id="genVoice">Generar voz</button>
-<label class="btn" for="ownAudio">Usar mi propio audio</label>
-<input id="ownAudio" type="file" accept="audio/*" hidden>
+<label class="btn main" for="ownAudio">Subir audio de CapCut</label>
+<input id="ownAudio" type="file" accept="audio/*" multiple hidden>
+<div class="msg">Podés elegir los bloques juntos (1, 2, 3, 4): se unen solos en orden. El guion de arriba sirve para los subtítulos y para ubicar las imágenes.</div>
+<button id="genVoice">Generar voz con Google (opcional)</button>
 <div class="bar" id="voiceBar"><i></i></div>
 <div class="msg" id="voiceMsg"></div>
 <audio id="voiceAudio" controls hidden></audio>
@@ -126,7 +127,7 @@ audio{width:100%;margin-top:8px}
 
 <section>
 <button id="resetBtn">Empezar de cero</button>
-<div class="msg" id="resetMsg">Borra guion, voz, imágenes y plan. La clave y la voz elegida quedan guardadas.</div>
+<div class="msg" id="resetMsg">Borra guion, audio, imágenes y plan. La configuración queda guardada.</div>
 </section>
 </main>
 
@@ -313,9 +314,9 @@ async function genVoice() {
   $('#genVoice').disabled = false; setBar('voiceBar', null); planCheck();
 }
 async function saveAudio() {
-  if (S.audioSrc.kind === 'tts') {
+  if (S.audioSrc.kind !== 'file') {
     const i16 = new Int16Array(S.pcm.length); for (let i = 0; i < i16.length; i++) i16[i] = Math.max(-32768, Math.min(32767, S.pcm[i] * 32768));
-    await DB.set('kv', 'audio', { kind: 'tts', rate: S.rate, pcm: i16.buffer });
+    await DB.set('kv', 'audio', { kind: S.audioSrc.kind, rate: S.rate, pcm: i16.buffer });
   } else await DB.set('kv', 'audio', { kind: 'file', blob: S.audioSrc.blob });
   await DB.set('kv', 'sents', S.sents);
 }
@@ -323,22 +324,32 @@ let audioUrl = null;
 function showAudio() {
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = URL.createObjectURL(S.audioSrc.kind === 'file' ? S.audioSrc.blob : makeWav(S.pcm, S.rate));
-  const a = $('#voiceAudio'); a.src = audioUrl; a.hidden = false; $('#dlAudio').hidden = S.audioSrc.kind !== 'tts';
+  const a = $('#voiceAudio'); a.src = audioUrl; a.hidden = false; $('#dlAudio').hidden = S.audioSrc.kind === 'file';
 }
-async function useOwnAudio(file) {
-  if (!file) return;
-  setMsg('voiceMsg', 'Leyendo el audio...');
+async function useOwnAudio(list) {
+  const files = [...(list || [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.lastModified - b.lastModified));
+  if (!files.length) return;
+  setMsg('voiceMsg', 'Leyendo el audio...'); setBar('voiceBar', 0);
   try {
     const ac = new (window.AudioContext || window.webkitAudioContext)();
-    const buf = await ac.decodeAudioData(await file.arrayBuffer()); ac.close();
-    const n = buf.length, pcm = new Float32Array(n);
-    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) pcm[i] += d[i] / buf.numberOfChannels; }
-    S.pcm = pcm; S.rate = buf.sampleRate; S.dur = n / buf.sampleRate; S.audioSrc = { kind: 'file', blob: file };
-    S.sents = estimateTimes(splitText(cfg('guion')), pcm, buf.sampleRate);
+    const parts = []; let rate = ac.sampleRate, total = 0;
+    for (let f = 0; f < files.length; f++) {
+      setMsg('voiceMsg', `Leyendo audio ${f + 1} de ${files.length}...`);
+      const buf = await ac.decodeAudioData(await files[f].arrayBuffer());
+      const n = buf.length, pcm = new Float32Array(n);
+      for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) pcm[i] += d[i] / buf.numberOfChannels; }
+      parts.push(pcm); total += n; rate = buf.sampleRate; setBar('voiceBar', (f + 1) / files.length);
+    }
+    ac.close();
+    const gap = files.length > 1 ? Math.round(rate * 0.4) : 0;
+    const pcm = new Float32Array(total + gap * (parts.length - 1)); let p = 0;
+    parts.forEach((a, i) => { pcm.set(a, p); p += a.length + (i < parts.length - 1 ? gap : 0); });
+    S.pcm = pcm; S.rate = rate; S.dur = pcm.length / rate; S.audioSrc = { kind: 'pcm' };
+    S.sents = estimateTimes(splitText(cfg('guion')), pcm, rate);
     await saveAudio(); showAudio();
-    setMsg('voiceMsg', `Audio cargado: ${fmtT(S.dur)}.` + (S.sents.length ? ' Subtítulos e imágenes se ajustan a las pausas de la voz.' : ' Pegá el guion para tener subtítulos.'), 'ok');
-  } catch (e) { setMsg('voiceMsg', 'No se pudo leer ese audio. Probá con un MP3 o M4A.', 'bad'); }
-  planCheck();
+    setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}` + (files.length > 1 ? ` (${files.length} partes unidas en este orden: ${files.map(f => f.name).join(', ')})` : '') + '.' + (S.sents.length ? '' : '\nPegá el guion arriba y volvé a subir el audio para tener subtítulos.'), 'ok');
+  } catch (e) { setMsg('voiceMsg', 'No se pudo leer ese audio. Probá con MP3, M4A o WAV.', 'bad'); }
+  setBar('voiceBar', null); planCheck();
 }
 function estimateTimes(sents, pcm, rate) {
   if (!sents.length) return [];
@@ -571,7 +582,7 @@ let videoUrl = null, exporting = false;
 async function exportVideo() {
   if (exporting) return;
   if (!S.imgs.length) return setMsg('expMsg', 'Faltan las imágenes.', 'bad');
-  if (!S.pcm) return setMsg('expMsg', 'Falta la voz (paso 1).', 'bad');
+  if (!S.pcm) return setMsg('expMsg', 'Falta el audio (paso 1).', 'bad');
   if (!window.VideoEncoder || !window.AudioEncoder || !window.Mp4Muxer) return setMsg('expMsg', 'Este navegador no puede crear videos. Usá Chrome actualizado.', 'bad');
   exporting = true; stopPrev(); $('#exportBtn').disabled = true; $('#dlVideo').hidden = true;
   let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -634,7 +645,6 @@ async function init() {
   }
   const vl = LS.get('voiceList', ''); if (vl) { $('#voice').innerHTML = vl; $('#voice').value = LS.get('voice', ''); }
   $('#voice').addEventListener('change', () => LS.set('voice', cfg('voice')));
-  if (!cfg('key') || !cfg('voice')) $('#cfgBox').open = true;
   const g = await DB.get('kv', 'guion'); if (g) $('#guion').value = g;
   const p = await DB.get('kv', 'plan'); if (p) $('#plan').value = p;
   updChars();
@@ -644,7 +654,7 @@ async function init() {
   const au = await DB.get('kv', 'audio'); const ss = await DB.get('kv', 'sents');
   if (au) {
     try {
-      if (au.kind === 'tts') { const i16 = new Int16Array(au.pcm); S.pcm = new Float32Array(i16.length); for (let i = 0; i < i16.length; i++) S.pcm[i] = i16[i] / 32768; S.rate = au.rate; S.audioSrc = { kind: 'tts' }; }
+      if (au.kind !== 'file') { const i16 = new Int16Array(au.pcm); S.pcm = new Float32Array(i16.length); for (let i = 0; i < i16.length; i++) S.pcm[i] = i16[i] / 32768; S.rate = au.rate; S.audioSrc = { kind: au.kind }; }
       else { const ac = new (window.AudioContext || window.webkitAudioContext)(); const buf = await ac.decodeAudioData(await au.blob.arrayBuffer()); ac.close(); const n = buf.length; S.pcm = new Float32Array(n); for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) S.pcm[i] += d[i] / buf.numberOfChannels; } S.rate = buf.sampleRate; S.audioSrc = { kind: 'file', blob: au.blob }; }
       S.dur = S.pcm.length / S.rate; S.sents = ss || []; showAudio(); setMsg('voiceMsg', `Voz guardada: ${fmtT(S.dur)}.`, 'ok');
     } catch (e) {}
@@ -658,7 +668,7 @@ $('#plan').addEventListener('input', () => { clearTimeout(tP); tP = setTimeout((
 $('#loadVoices').onclick = loadVoices;
 $('#testVoice').onclick = testVoice;
 $('#genVoice').onclick = genVoice;
-$('#ownAudio').onchange = e => { useOwnAudio(e.target.files[0]); e.target.value = ''; };
+$('#ownAudio').onchange = e => { useOwnAudio(e.target.files); e.target.value = ''; };
 $('#dlAudio').onclick = () => { const a = document.createElement('a'); a.href = audioUrl; a.download = 'voz.wav'; document.body.append(a); a.click(); a.remove(); };
 $('#files').onchange = e => { if (!busyImgs) addFiles(e.target.files); e.target.value = ''; };
 $('#clearImgs').onclick = async () => { if ($('#clearImgs').dataset.c !== '1') { $('#clearImgs').dataset.c = '1'; $('#clearImgs').textContent = 'Tocá de nuevo para confirmar'; setTimeout(() => { $('#clearImgs').dataset.c = ''; $('#clearImgs').textContent = 'Quitar todas'; }, 3000); return; } S.imgs = []; selImg = -1; await DB.clear('imgs'); await saveOrder(); renderGrid(); bmpCache.clear(); $('#clearImgs').dataset.c = ''; $('#clearImgs').textContent = 'Quitar todas'; setMsg('imgMsg', 'Imágenes quitadas.'); planCheck(); };
