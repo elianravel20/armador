@@ -585,7 +585,7 @@ function sizePrev() { const [W, H] = dims(), c = $('#prev'), k = 640 / Math.max(
 async function playPrev() {
   if (!S.imgs.length) return setMsg('prevMsg', 'Primero agregá las imágenes (paso 2).', 'bad');
   sizePrev(); const run = ++prevRun, { shots } = schedule(), c = $('#prev'), cx = c.getContext('2d'), a = $('#voiceAudio');
-  setMsg('prevMsg', (S.pcm ? '' : 'Sin audio todavía: la vista previa pasa las imágenes sola. ') + (S.sents.length ? '' : (cfg('subs') === '1' ? 'Para ver subtítulos pegá el guion en el paso 1.' : '')));
+  setMsg('prevMsg', (S.pcm ? '' : 'Sin audio todavía: la vista previa pasa las imágenes sola. ') + (S.sents.length ? '' : (cfg('subs') === '1' ? 'No hay subtítulos porque falta el guion: pegalo en el paso 1, en el cuadro de arriba.' : '')));
   clearBmps(); await renderFrame(cx, c.width, c.height, shots, 0, true);
   const hasA = !!S.pcm;
   if (hasA) { a.currentTime = 0; try { await a.play(); } catch (e) { setMsg('prevMsg', 'Tocá de nuevo Reproducir para que suene el audio.', 'bad'); } }
@@ -693,7 +693,8 @@ async function init() {
     try {
       if (au.kind !== 'file') { const i16 = new Int16Array(au.pcm); S.pcm = new Float32Array(i16.length); for (let i = 0; i < i16.length; i++) S.pcm[i] = i16[i] / 32768; S.rate = au.rate; S.audioSrc = { kind: au.kind }; }
       else { const ac = new (window.AudioContext || window.webkitAudioContext)(); const buf = await ac.decodeAudioData(await au.blob.arrayBuffer()); ac.close(); const n = buf.length; S.pcm = new Float32Array(n); for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) S.pcm[i] += d[i] / buf.numberOfChannels; } S.rate = buf.sampleRate; S.audioSrc = { kind: 'file', blob: au.blob }; }
-      S.dur = S.pcm.length / S.rate; S.sents = ss || []; showAudio(); setMsg('voiceMsg', `Voz guardada: ${fmtT(S.dur)}.`, 'ok');
+      S.dur = S.pcm.length / S.rate; S.sents = ss || []; showAudio(); setMsg('voiceMsg', `Audio guardado: ${fmtT(S.dur)}.`, 'ok');
+      if (!S.sents.length && cfg('guion').trim() && S.audioSrc.kind !== 'tts') { S.sents = estimateTimes(splitText(cfg('guion')), S.pcm, S.rate); await DB.set('kv', 'sents', S.sents); }
     } catch (e) {}
   }
   planCheck(); sizePrev();
