@@ -615,6 +615,19 @@ async function pickAudio() {
   }
   return null;
 }
+/* Une los pedazos del MP4 normal (no fragmentado): los que reescriben una parte anterior se aplican encima */
+function joinParts(parts) {
+  const segs = []; let end = 0;
+  for (const p of parts) {
+    if (p.pos >= end) { segs.push({ pos: p.pos, d: p.d }); end = p.pos + p.d.length; continue; }
+    for (const g of segs) {
+      const a = Math.max(p.pos, g.pos), b = Math.min(p.pos + p.d.length, g.pos + g.d.length);
+      if (a < b) g.d.set(p.d.subarray(a - p.pos, b - p.pos), a - g.pos);
+    }
+    if (p.pos + p.d.length > end) { const extra = p.d.subarray(end - p.pos); segs.push({ pos: end, d: extra }); end += extra.length; }
+  }
+  return segs.map(g => g.d);
+}
 let videoUrl = null, exporting = false;
 async function exportVideo() {
   if (exporting) return;
@@ -630,7 +643,7 @@ async function exportVideo() {
     const parts = [];
     const muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.StreamTarget({ onData: (d, pos) => parts.push({ d: d.slice(), pos }) }),
-      fastStart: 'fragmented', firstTimestampBehavior: 'offset',
+      fastStart: false, firstTimestampBehavior: 'offset',
       video: { codec: v.mux, width: W, height: H, frameRate: fps },
       audio: { codec: au.mux, numberOfChannels: 1, sampleRate: 48000 }
     });
@@ -663,8 +676,7 @@ async function exportVideo() {
       }
     }
     await venc.flush(); muxer.finalize();
-    parts.sort((a, b) => a.pos - b.pos);
-    const blob = new Blob(parts.map(p => p.d), { type: 'video/mp4' });
+    const blob = new Blob(joinParts(parts), { type: 'video/mp4' });
     if (videoUrl) URL.revokeObjectURL(videoUrl); videoUrl = URL.createObjectURL(blob);
     const dl = $('#dlVideo'); dl.href = videoUrl; dl.download = 'video-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.mp4'; dl.hidden = false;
     setBar('expBar', 1); setMsg('expMsg', `¡Video listo! ${fmtT(dur)} · ${(blob.size / 1048576).toFixed(0)} MB. Tocá Descargar video.`, 'ok');
