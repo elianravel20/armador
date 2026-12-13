@@ -81,6 +81,8 @@ audio{width:100%;margin-top:8px}
 <label for="guion">Pegá el guion completo (todos los bloques seguidos)</label>
 <textarea id="guion" placeholder="Pegá acá el texto..."></textarea>
 <small id="chars">0 caracteres</small><br>
+<label for="tono">Voz del canal (elegila antes de subir el audio)</label>
+<select id="tono"><option value="normal">Normal (sin retoque)</option><option value="religioso">Canal religioso: paz, grave y cálida, eco de iglesia suave</option><option value="legion">Legión 1 %: calma, grave, eco de templo leve</option><option value="oro">Oro Quieto: firme y cálida, sin eco</option></select>
 <label class="btn main" for="ownAudio">Subir audio de CapCut</label>
 <input id="ownAudio" type="file" accept="audio/*" multiple hidden>
 <div class="msg">Podés elegir los bloques juntos (1, 2, 3, 4): se unen solos en orden. El guion de arriba sirve para los subtítulos y para ubicar las imágenes.</div>
@@ -353,12 +355,47 @@ async function useOwnAudio(list) {
     parts.forEach((a, i) => { pcm.set(a, p); p += a.length + (i < parts.length - 1 ? gap : 0); });
     let fin = pcm, saved = 0;
     if (cfg('clean') === '1') { setMsg('voiceMsg', 'Limpiando pausas y cortes...'); await sleep(30); const r = cleanAudio(pcm, rate); fin = r.pcm; saved = r.removed; }
+    if (cfg('tono') !== 'normal') { setMsg('voiceMsg', 'Dándole el tono del canal a la voz...'); await sleep(30); const r = await toneVoice(fin, rate, cfg('tono')); fin = r.pcm; rate = r.rate; }
     S.pcm = fin; S.rate = rate; S.dur = fin.length / rate; S.audioSrc = { kind: 'pcm' };
     S.sents = estimateTimes(splitText(cfg('guion')), fin, rate);
     await saveAudio(); showAudio();
     setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}` + (files.length > 1 ? ` (${files.length} partes unidas en este orden: ${files.map(f => f.name).join(', ')})` : '') + '.' + (saved >= 1 ? ` Se quitaron ${Math.round(saved)} s de pausas largas.` : '') + (cfg('format') === 'largo' && S.dur < 480 ? '\nOjo: quedó por debajo de 8 minutos.' : '') + (S.sents.length ? '' : '\nPegá el guion arriba y volvé a subir el audio para tener subtítulos.'), (cfg('format') === 'largo' && S.dur < 480) ? 'bad' : 'ok');
   } catch (e) { setMsg('voiceMsg', 'No se pudo leer ese audio. Probá con MP3, M4A o WAV.', 'bad'); }
   setBar('voiceBar', null); planCheck();
+}
+/* Tono por canal: más grave (un poco más lenta), más cálida, compresión suave y eco opcional. Trabaja a 24 kHz para no llenar la memoria del celular. */
+const TONOS = {
+  religioso: { speed: 0.955, low: 3.5, mud: -1.5, high: -3, eco: 0.16, ecoLen: 2.2 },
+  legion:    { speed: 0.96,  low: 3,   mud: -1.5, high: -3.5, eco: 0.10, ecoLen: 1.6 },
+  oro:       { speed: 0.975, low: 2.5, mud: -2,   high: -2, eco: 0, ecoLen: 0 }
+};
+function makeEcho(ctx, secs) {
+  const n = Math.round(ctx.sampleRate * secs), ir = ctx.createBuffer(1, n, ctx.sampleRate), d = ir.getChannelData(0);
+  let lp = 0; for (let i = 0; i < n; i++) { const t = i / n; lp = lp * 0.6 + (Math.random() * 2 - 1) * 0.4; d[i] = lp * Math.pow(1 - t, 3) * (i < ctx.sampleRate * 0.02 ? i / (ctx.sampleRate * 0.02) : 1); }
+  return ir;
+}
+async function toneVoice(pcm, rate, name) {
+  const T = TONOS[name]; if (!T) return { pcm, rate };
+  const R = 24000, src0 = resample(pcm, rate, R);
+  const outLen = Math.ceil(src0.length / T.speed + R * (T.ecoLen || 0.1));
+  const ctx = new OfflineAudioContext(1, outLen, R);
+  const buf = ctx.createBuffer(1, src0.length, R); buf.copyToChannel(src0, 0);
+  const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = T.speed;
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 70;
+  const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 220; low.gain.value = T.low;
+  const mud = ctx.createBiquadFilter(); mud.type = 'peaking'; mud.frequency.value = 450; mud.Q.value = 1; mud.gain.value = T.mud;
+  const high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 6000; high.gain.value = T.high;
+  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.2;
+  src.connect(hp); hp.connect(low); low.connect(mud); mud.connect(high); high.connect(comp);
+  const dry = ctx.createGain(); dry.gain.value = 1; comp.connect(dry); dry.connect(ctx.destination);
+  if (T.eco > 0) { const cv = ctx.createConvolver(); cv.normalize = true; cv.buffer = makeEcho(ctx, T.ecoLen); const wet = ctx.createGain(); wet.gain.value = T.eco; comp.connect(cv); cv.connect(wet); wet.connect(ctx.destination); }
+  src.start(0);
+  const out = (await ctx.startRendering()).getChannelData(0);
+  let end = out.length; while (end > 0 && Math.abs(out[end - 1]) < 0.0005) end--;
+  const res = out.slice(0, Math.max(end, 1));
+  let peak = 0; for (let i = 0; i < res.length; i++) { const a = Math.abs(res[i]); if (a > peak) peak = a; }
+  if (peak > 0) { const g = 0.89 / peak; for (let i = 0; i < res.length; i++) res[i] *= g; }
+  return { pcm: res, rate: R };
 }
 function cleanAudio(pcm, rate) {
   const win = Math.max(1, Math.round(rate * 0.01)), nw = Math.floor(pcm.length / win), en = new Float32Array(nw);
@@ -688,7 +725,7 @@ async function exportVideo() {
 /* ---------- Inicio ---------- */
 async function init() {
   try { await DB.open(); } catch (e) { setMsg('cfgMsg', 'Este navegador no deja guardar datos: si se recarga, se pierde lo cargado.', 'bad'); }
-  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'anim', 'format', 'quality']) {
+  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'tono', 'anim', 'format', 'quality']) {
     const v = LS.get(id, null); if (v !== null) $('#' + id).value = v;
     $('#' + id).addEventListener('change', () => { LS.set(id, cfg(id)); if (id === 'format' || id === 'quality') sizePrev(); });
   }
