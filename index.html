@@ -40,7 +40,7 @@ audio{width:100%;margin-top:8px}
 </head>
 <body>
 <header>
-<h1>Armador</h1>
+<h1>Armador <small style="font-size:.5em;opacity:.6">v2 · voz del canal</small></h1>
 <p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
@@ -355,19 +355,20 @@ async function useOwnAudio(list) {
     parts.forEach((a, i) => { pcm.set(a, p); p += a.length + (i < parts.length - 1 ? gap : 0); });
     let fin = pcm, saved = 0;
     if (cfg('clean') === '1') { setMsg('voiceMsg', 'Limpiando pausas y cortes...'); await sleep(30); const r = cleanAudio(pcm, rate); fin = r.pcm; saved = r.removed; }
+    S.raw = fin; S.rawRate = rate;
     if (cfg('tono') !== 'normal') { setMsg('voiceMsg', 'Dándole el tono del canal a la voz...'); await sleep(30); const r = await toneVoice(fin, rate, cfg('tono')); fin = r.pcm; rate = r.rate; }
     S.pcm = fin; S.rate = rate; S.dur = fin.length / rate; S.audioSrc = { kind: 'pcm' };
     S.sents = estimateTimes(splitText(cfg('guion')), fin, rate);
     await saveAudio(); showAudio();
-    setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}` + (files.length > 1 ? ` (${files.length} partes unidas en este orden: ${files.map(f => f.name).join(', ')})` : '') + '.' + (saved >= 1 ? ` Se quitaron ${Math.round(saved)} s de pausas largas.` : '') + (cfg('format') === 'largo' && S.dur < 480 ? '\nOjo: quedó por debajo de 8 minutos.' : '') + (S.sents.length ? '' : '\nPegá el guion arriba y volvé a subir el audio para tener subtítulos.'), (cfg('format') === 'largo' && S.dur < 480) ? 'bad' : 'ok');
+    setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}. Voz: ${tonoName()}` + (files.length > 1 ? ` (${files.length} partes unidas en este orden: ${files.map(f => f.name).join(', ')})` : '') + '.' + (saved >= 1 ? ` Se quitaron ${Math.round(saved)} s de pausas largas.` : '') + (cfg('format') === 'largo' && S.dur < 480 ? '\nOjo: quedó por debajo de 8 minutos.' : '') + (S.sents.length ? '' : '\nPegá el guion arriba y volvé a subir el audio para tener subtítulos.'), (cfg('format') === 'largo' && S.dur < 480) ? 'bad' : 'ok');
   } catch (e) { setMsg('voiceMsg', 'No se pudo leer ese audio. Probá con MP3, M4A o WAV.', 'bad'); }
   setBar('voiceBar', null); planCheck();
 }
 /* Tono por canal: más grave (un poco más lenta), más cálida, compresión suave y eco opcional. Trabaja a 24 kHz para no llenar la memoria del celular. */
 const TONOS = {
-  religioso: { speed: 0.955, low: 3.5, mud: -1.5, high: -3, eco: 0.16, ecoLen: 2.2 },
-  legion:    { speed: 0.96,  low: 3,   mud: -1.5, high: -3.5, eco: 0.10, ecoLen: 1.6 },
-  oro:       { speed: 0.975, low: 2.5, mud: -2,   high: -2, eco: 0, ecoLen: 0 }
+  religioso: { speed: 0.93, low: 5, mud: -2, high: -4.5, eco: 0.28, ecoLen: 2.6 },
+  legion:    { speed: 0.94, low: 4.5, mud: -2, high: -5, eco: 0.18, ecoLen: 1.8 },
+  oro:       { speed: 0.96, low: 4, mud: -2.5, high: -3, eco: 0, ecoLen: 0 }
 };
 function makeEcho(ctx, secs) {
   const n = Math.round(ctx.sampleRate * secs), ir = ctx.createBuffer(1, n, ctx.sampleRate), d = ir.getChannelData(0);
@@ -396,6 +397,18 @@ async function toneVoice(pcm, rate, name) {
   let peak = 0; for (let i = 0; i < res.length; i++) { const a = Math.abs(res[i]); if (a > peak) peak = a; }
   if (peak > 0) { const g = 0.89 / peak; for (let i = 0; i < res.length; i++) res[i] *= g; }
   return { pcm: res, rate: R };
+}
+function tonoName() { const o = $('#tono').selectedOptions[0]; return o ? o.textContent.split(':')[0] : 'Normal'; }
+async function reTone() {
+  if (!S.pcm) return;
+  if (!S.raw) return setMsg('voiceMsg', 'Para cambiar la voz, volvé a subir el audio de CapCut (tocá Subir audio de CapCut).', 'bad');
+  setMsg('voiceMsg', 'Cambiando la voz...'); await sleep(30);
+  let pcm = S.raw, rate = S.rawRate;
+  if (cfg('tono') !== 'normal') { const r = await toneVoice(pcm, rate, cfg('tono')); pcm = r.pcm; rate = r.rate; }
+  S.pcm = pcm; S.rate = rate; S.dur = pcm.length / rate; S.audioSrc = { kind: 'pcm' };
+  S.sents = estimateTimes(splitText(cfg('guion')), pcm, rate);
+  await saveAudio(); showAudio(); planCheck();
+  setMsg('voiceMsg', `Voz cambiada: ${tonoName()}. Audio: ${fmtT(S.dur)}. Escuchalo abajo.`, 'ok');
 }
 function cleanAudio(pcm, rate) {
   const win = Math.max(1, Math.round(rate * 0.01)), nw = Math.floor(pcm.length / win), en = new Float32Array(nw);
@@ -759,6 +772,7 @@ $('#plan').addEventListener('input', () => { clearTimeout(tP); tP = setTimeout((
 $('#loadVoices').onclick = loadVoices;
 $('#testVoice').onclick = testVoice;
 $('#genVoice').onclick = genVoice;
+$('#tono').addEventListener('change', reTone);
 $('#ownAudio').onchange = e => { useOwnAudio(e.target.files); e.target.value = ''; };
 $('#dlAudio').onclick = () => { const a = document.createElement('a'); a.href = audioUrl; a.download = 'voz.wav'; document.body.append(a); a.click(); a.remove(); };
 $('#files').onchange = e => { if (!busyImgs) addFiles(e.target.files); e.target.value = ''; };
@@ -771,7 +785,7 @@ $('#resetBtn').onclick = async () => {
   if (b.dataset.c !== '1') { b.dataset.c = '1'; b.textContent = 'Tocá de nuevo para borrar todo'; setTimeout(() => { b.dataset.c = ''; b.textContent = 'Empezar de cero'; }, 3000); return; }
   b.dataset.c = ''; b.textContent = 'Empezar de cero'; stopPrev();
   S.imgs = []; S.sents = []; S.pcm = null; S.dur = 0; selImg = -1; clearBmps();
-  await DB.clear('imgs'); for (const k of ['order', 'audio', 'sents', 'guion', 'plan']) await DB.del('kv', k);
+  S.raw = null; await DB.clear('imgs'); for (const k of ['order', 'audio', 'sents', 'guion', 'plan']) await DB.del('kv', k);
   $('#guion').value = ''; $('#plan').value = ''; $('#voiceAudio').hidden = true; $('#dlAudio').hidden = true; $('#dlVideo').hidden = true;
   updChars(); renderGrid(); planCheck(); setMsg('voiceMsg', ''); setMsg('imgMsg', ''); setMsg('expMsg', ''); setMsg('resetMsg', 'Listo, todo en blanco.', 'ok');
 };
