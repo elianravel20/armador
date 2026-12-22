@@ -40,7 +40,7 @@ audio{width:100%;margin-top:8px}
 </head>
 <body>
 <header>
-<h1>Armador <small style="font-size:.5em;opacity:.6">v4 · con música</small></h1>
+<h1>Armador <small style="font-size:.5em;opacity:.6">v4.1 · con música</small></h1>
 <p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
@@ -387,7 +387,10 @@ async function useOwnAudio(list) {
     nuevaSemilla();
     await saveAudio(); showAudio();
     setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}. Voz: ${tonoName()}` + (files.length > 1 ? ` (${files.length} partes unidas en este orden: ${files.map(f => f.name).join(', ')})` : '') + '.' + (saved >= 1 ? ` Se quitaron ${Math.round(saved)} s de pausas largas.` : '') + (cfg('format') === 'largo' && S.dur < 480 ? '\nOjo: quedó por debajo de 8 minutos.' : '') + (S.sents.length ? '' : '\nPegá el guion arriba y volvé a subir el audio para tener subtítulos.'), (cfg('format') === 'largo' && S.dur < 480) ? 'bad' : 'ok');
-  } catch (e) { setMsg('voiceMsg', 'No se pudo leer ese audio. Probá con MP3, M4A o WAV.', 'bad'); }
+  } catch (e) {
+    const info = files.map(f => `${f.name} · ${(f.size / 1048576).toFixed(1)} MB · ${f.type || 'sin tipo'}`).join('\n');
+    setMsg('voiceMsg', `No se pudo leer el audio. Sacá una captura de esto y mandásela a Claude:\n${e.name}: ${e.message}\n${info}`, 'bad');
+  }
   setBar('voiceBar', null); planCheck();
 }
 /* Tono por canal: más grave (un poco más lenta), más cálida, compresión suave y eco opcional. Trabaja a 24 kHz para no llenar la memoria del celular. */
