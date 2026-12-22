@@ -40,7 +40,7 @@ audio{width:100%;margin-top:8px}
 </head>
 <body>
 <header>
-<h1>Armador <small style="font-size:.5em;opacity:.6">v3 · menos memoria</small></h1>
+<h1>Armador <small style="font-size:.5em;opacity:.6">v4 · con música</small></h1>
 <p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
@@ -91,6 +91,19 @@ audio{width:100%;margin-top:8px}
 <div class="msg" id="voiceMsg"></div>
 <audio id="voiceAudio" controls hidden></audio>
 <button id="dlAudio" hidden>Descargar audio</button>
+</section>
+
+<section>
+<h2>🎵 Música de fondo</h2>
+<div class="row">
+<div><label for="music">Estilo del canal</label>
+<select id="music"><option value="no">Sin música</option><option value="religioso">Canal religioso</option><option value="piedra">Sabiduría de Piedra</option><option value="oro">Oro Quieto</option><option value="polvo">Polvo de Imperios</option></select></div>
+<div><label for="mvol">Volumen</label>
+<select id="mvol"><option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.5">Fuerte</option></select></div>
+</div>
+<button id="testMusic">▶ Escuchar 30 segundos</button><button id="newMusic">Otra melodía</button>
+<audio id="musicAudio" controls hidden></audio>
+<div class="msg" id="musicMsg">La melodía la crea el Armador, no usa canciones de otros. Baja sola cuando habla la voz.</div>
 </section>
 
 <section>
@@ -326,7 +339,7 @@ async function genVoice() {
       for (let k = 0; k < a.length; k++) pcm[p + k] = a[k] / 32768;
       p += a.length; s.end = p / rate; p += Math.round(rate * (s.para ? pause * 2.2 : pause));
     });
-    S.sents = sents; S.pcm = pcm; S.rate = rate; S.dur = total / rate; S.audioSrc = { kind: 'tts' };
+    nuevaSemilla(); S.sents = sents; S.pcm = pcm; S.rate = rate; S.dur = total / rate; S.audioSrc = { kind: 'tts' };
     await saveAudio();
     showAudio();
     setMsg('voiceMsg', `Voz lista: ${fmtT(S.dur)} de audio, ${sents.length} frases.`, 'ok');
@@ -371,6 +384,7 @@ async function useOwnAudio(list) {
     if (cfg('tono') !== 'normal') { setMsg('voiceMsg', 'Dándole el tono del canal a la voz...'); await sleep(30); const r = await toneVoice(fin, rate, cfg('tono')); fin = r.pcm; rate = r.rate; }
     S.pcm = fin; S.rate = rate; S.dur = fin.length / rate; S.audioSrc = { kind: 'pcm' };
     S.sents = estimateTimes(splitText(cfg('guion')), fin, rate);
+    nuevaSemilla();
     await saveAudio(); showAudio();
     setMsg('voiceMsg', `Audio listo: ${fmtT(S.dur)}. Voz: ${tonoName()}` + (files.length > 1 ? ` (${files.length} partes unidas en este orden: ${files.map(f => f.name).join(', ')})` : '') + '.' + (saved >= 1 ? ` Se quitaron ${Math.round(saved)} s de pausas largas.` : '') + (cfg('format') === 'largo' && S.dur < 480 ? '\nOjo: quedó por debajo de 8 minutos.' : '') + (S.sents.length ? '' : '\nPegá el guion arriba y volvé a subir el audio para tener subtítulos.'), (cfg('format') === 'largo' && S.dur < 480) ? 'bad' : 'ok');
   } catch (e) { setMsg('voiceMsg', 'No se pudo leer ese audio. Probá con MP3, M4A o WAV.', 'bad'); }
@@ -462,6 +476,127 @@ function estimateTimes(sents, pcm, rate) {
   }
   bounds.push(t1);
   return sents.map((s, i) => ({ text: s.text, para: s.para, start: bounds[i], end: bounds[i + 1] }));
+}
+
+/* ---------- Música original (se calcula acá, sin grabaciones ni canciones de terceros) ---------- */
+/* grados: notas de la escala; acordes: grados base posibles; seg: segundos por acorde */
+const ESTILOS = {
+  religioso: { raiz: 57, escala: [0, 2, 4, 5, 7, 9, 11], acordes: [0, 3, 4, 5, 1], seg: [7, 9], colchon: 'organo', toque: 'campana', cada: [2.2, 4.5], grave: 0.5, pulso: 0 },
+  piedra:    { raiz: 52, escala: [0, 2, 4, 7, 9], acordes: [0, 1, 3, 4], seg: [11, 15], colchon: 'suave', toque: 'cuenco', cada: [5.5, 8.5], grave: 0.8, pulso: 0 },
+  oro:       { raiz: 55, escala: [0, 2, 4, 5, 7, 9, 11], acordes: [0, 4, 5, 3], seg: [5, 6.5], colchon: 'suave', toque: 'cuerda', cada: [0.7, 1.5], grave: 0.5, pulso: 0 },
+  polvo:     { raiz: 50, escala: [0, 2, 3, 5, 7, 8, 10], acordes: [0, 5, 6, 3], seg: [8, 11], colchon: 'arcos', toque: 'cuerda', cada: [1.6, 3.6], grave: 1, pulso: 2.4 }
+};
+const TIMBRES = {
+  suave:  { par: [[1, 1], [2, 0.18]], ata: 2.5, sue: 3 },
+  organo: { par: [[1, 1], [2, 0.4], [3, 0.16], [4, 0.08]], ata: 1.4, sue: 2 },
+  arcos:  { par: [[1, 1], [2, 0.45], [3, 0.25], [4, 0.12]], ata: 2, sue: 2.5 },
+  grave:  { par: [[1, 1], [2, 0.3]], ata: 2, sue: 3 },
+  campana: { par: [[1, 1], [2.76, 0.28], [5.4, 0.07]], caida: 1.4 },
+  cuenco:  { par: [[1, 1], [1.004, 0.8], [2.71, 0.3]], caida: 3.2 },
+  cuerda:  { par: [[1, 1], [2, 0.45], [3, 0.2], [4, 0.08]], caida: 0.6 },
+  pulso:   { par: [[1, 1]], caida: 0.25 }
+};
+function azar(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function componer(estilo, seed, dur) {
+  const E = ESTILOS[estilo], r = azar(seed), entre = (a, b) => a + (b - a) * r();
+  const raiz = E.raiz + Math.floor(r() * 7) - 3, n = E.escala.length, ev = [];
+  const hz = (g, oct) => 440 * Math.pow(2, (raiz + 12 * (oct + Math.floor(g / n)) + E.escala[((g % n) + n) % n] - 69) / 12);
+  const nota = (t, d, f, amp, tim) => ev.push({ t, d, f, amp, tim });
+  const salto = n === 5 ? 1 : 2;
+  let grado = 0, t = 0;
+  while (t < dur) {
+    const largo = entre(E.seg[0], E.seg[1]);
+    for (let v = 0; v < 3; v++) nota(t, largo + 2, hz(grado + v * salto, 0), 0.16, E.colchon);
+    nota(t, largo + 2, hz(grado, -1), 0.2 * E.grave, 'grave');
+    let paso = Math.floor(r() * 3);
+    for (let u = t + entre(0.3, E.cada[1]); u < t + largo; u += entre(E.cada[0], E.cada[1])) {
+      paso = Math.max(0, Math.min(5, paso + Math.floor(r() * 5) - 2));
+      const tim = TIMBRES[E.toque];
+      nota(u, tim.caida * 4, hz(grado + paso * (salto === 1 ? 1 : 2), 1), entre(0.08, 0.14), E.toque);
+    }
+    const otros = E.acordes.filter(x => x !== grado); grado = otros[Math.floor(r() * otros.length)];
+    t += largo;
+  }
+  if (E.pulso) for (let u = 4; u < dur; u += E.pulso) { nota(u, 1.2, hz(0, -1), 0.22, 'pulso'); nota(u + 0.32, 1.2, hz(0, -1), 0.11, 'pulso'); }
+  return ev.sort((a, b) => a.t - b.t);
+}
+/* Entrega la música de a pedazos, para no llenar la memoria del celular */
+function musica(estilo, seed, dur, R) {
+  const ev = componer(estilo, seed, dur); let sig = 0, pos = 0; const vivos = [];
+  const eco = new Float32Array(Math.round(R * 0.37)), eco2 = new Float32Array(Math.round(R * 0.53)); let p1 = 0, p2 = 0;
+  return n => {
+    const out = new Float32Array(n), fin = pos + n;
+    while (sig < ev.length && ev[sig].t * R < fin) { const e = ev[sig++]; vivos.push({ e, ini: Math.round(e.t * R), len: Math.round(e.d * R) }); }
+    for (let k = vivos.length - 1; k >= 0; k--) {
+      const { e, ini, len } = vivos[k], T = TIMBRES[e.tim];
+      const a = Math.max(pos, ini), b = Math.min(fin, ini + len);
+      if (b > a) {
+        const x0 = (a - ini) / R, total = T.par.reduce((s, q) => s + q[1], 0);
+        for (const [m, peso] of T.par) {
+          if (e.f * m > R * 0.45) continue;
+          const w = 2 * Math.PI * e.f * m / R, c = 2 * Math.cos(w);
+          let s1 = Math.sin(w * (a - ini - 1)), s2 = Math.sin(w * (a - ini - 2));
+          const g = e.amp * peso / total;
+          const caida = T.caida ? T.caida / (m > 2 ? 2 : 1) : 0;
+          let env = caida ? Math.exp(-x0 / caida) : 0; const k1 = caida ? Math.exp(-1 / (caida * R)) : 0;
+          for (let i = a; i < b; i++) {
+            const s = c * s1 - s2; s2 = s1; s1 = s;
+            const x = (i - ini) / R; let v;
+            if (caida) { v = env * Math.min(1, x / 0.008) * Math.min(1, (e.d - x) / 0.1); env *= k1; }
+            else v = Math.min(1, x / T.ata) * Math.min(1, (e.d - x) / T.sue);
+            out[i - pos] += s * v * g;
+          }
+        }
+      }
+      if (ini + len <= fin) vivos.splice(k, 1);
+    }
+    for (let i = 0; i < n; i++) {
+      const v = out[i], y = v + eco[p1] * 0.25 + eco2[p2] * 0.2;
+      eco[p1] = v + eco[p1] * 0.35; eco2[p2] = v + eco2[p2] * 0.3;
+      p1 = (p1 + 1) % eco.length; p2 = (p2 + 1) % eco2.length; out[i] = y;
+    }
+    pos = fin; return out;
+  };
+}
+function rmsVoz(pcm, rate) {
+  const w = Math.round(rate * 0.05), en = [];
+  for (let i = 0; i + w <= pcm.length; i += w) { let s = 0; for (let j = i; j < i + w; j++) s += pcm[j] * pcm[j]; en.push(Math.sqrt(s / w)); }
+  const act = en.filter(x => x > 0.01); return act.length ? act.reduce((a, b) => a + b, 0) / act.length : 0.1;
+}
+/* Voz + música: la música queda más baja mientras habla la voz */
+function mezclador(pcm, rate, estilo, seed, vol) {
+  const dur = pcm.length / rate, gen = musica(estilo, seed, dur, rate / 2), B = 4800; // la música se calcula a la mitad: el celular tarda menos
+  const vr = rmsVoz(pcm, rate);
+  let cal = musica(estilo, seed, 30, rate / 2)(rate * 15), s = 0; for (let i = 0; i < cal.length; i++) s += cal[i] * cal[i];
+  const mr = Math.sqrt(s / cal.length) || 0.1; cal = null;
+  const alto = vr * 0.42 / mr * vol, bajo = vr * 0.19 / mr * vol;
+  let env = 0, g = alto, prev = null, prevIni = 0, cur = null, curIni = 0, pos = 0;
+  const sube = 1 - Math.exp(-1 / (rate * 0.4)), baja = 1 - Math.exp(-1 / (rate * 0.12)), suelta = Math.exp(-1 / (rate * 0.35)), umbral = vr * 0.25;
+  const bloque = () => {
+    const m = gen(B / 2), out = new Float32Array(B);
+    for (let i = 0; i < B; i++) {
+      const j = pos + i, v = j < pcm.length ? pcm[j] : 0, av = Math.abs(v);
+      env = av > env ? av : env * suelta;
+      const meta = env > umbral ? bajo : alto; g += (meta - g) * (meta < g ? baja : sube);
+      const fade = Math.max(0, Math.min(1, j / (rate * 2), (pcm.length - j) / (rate * 3)));
+      const h = i >> 1, mu = i & 1 ? (m[h] + (h + 1 < m.length ? m[h + 1] : m[h])) / 2 : m[h];
+      const x = v + mu * g * fade; out[i] = x > 0.98 ? 0.98 : (x < -0.98 ? -0.98 : x);
+    }
+    prev = cur; prevIni = curIni; cur = out; curIni = pos; pos += B;
+  };
+  return i => { while (i >= pos) bloque(); return i >= curIni ? cur[i - curIni] : prev[i - prevIni]; };
+}
+let musicSeed = 0, musicUrl = null;
+function nuevaSemilla() { musicSeed = (Math.random() * 4294967295) >>> 0 || 1; DB.set('kv', 'seed', musicSeed); $('#musicAudio').hidden = true; $('#musicAudio').pause(); }
+async function escucharMusica() {
+  if (cfg('music') === 'no') return setMsg('musicMsg', 'Primero elegí el estilo del canal.', 'bad');
+  setMsg('musicMsg', 'Preparando la muestra...'); await sleep(30);
+  const rate = S.pcm ? S.rate : 24000, pcm = S.pcm ? S.pcm.subarray(0, Math.min(S.pcm.length, rate * 30)) : new Float32Array(rate * 30);
+  const mix = mezclador(pcm, rate, cfg('music'), musicSeed, parseFloat(cfg('mvol'))), out = new Float32Array(pcm.length);
+  for (let i = 0; i < out.length; i++) out[i] = mix(i);
+  if (musicUrl) URL.revokeObjectURL(musicUrl); musicUrl = URL.createObjectURL(makeWav(out, rate));
+  const a = $('#musicAudio'); a.src = musicUrl; a.hidden = false; stopPrev(); a.play().catch(() => {});
+  setMsg('musicMsg', S.pcm ? 'Así suena con tu voz.' : 'Sin voz todavía: así suena la música sola.', 'ok');
 }
 
 /* ---------- Imágenes ---------- */
@@ -713,14 +848,15 @@ async function exportVideo() {
     let err = null;
     const { shots } = schedule(), dur = S.dur, total = Math.ceil(dur * fps);
     setMsg('expMsg', 'Preparando audio...'); setBar('expBar', 0);
-    const src = S.pcm, k = S.rate / 48000, len = Math.floor(src.length / k);
+    const src = S.pcm, k = S.rate / 48000, len = Math.floor(src.length / k), last = src.length - 1;
+    const voz = cfg('music') === 'no' ? i => src[i] : mezclador(src, S.rate, cfg('music'), musicSeed, parseFloat(cfg('mvol')));
     const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { err = e; } });
     aenc.configure(au.c);
     for (let off = 0; off < len; off += 4800) {
       const n = Math.min(4800, len - off), data = new Float32Array(n);
-      for (let i = 0; i < n; i++) { const x = (off + i) * k, a = Math.floor(x), f = x - a; data[i] = src[a] * (1 - f) + src[Math.min(a + 1, src.length - 1)] * f; }
+      for (let i = 0; i < n; i++) { const x = (off + i) * k, a = Math.floor(x), f = x - a; const s0 = voz(a); data[i] = s0 * (1 - f) + voz(Math.min(a + 1, last)) * f; }
       const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: n, numberOfChannels: 1, timestamp: Math.round(off / 48 * 1000), data });
-      aenc.encode(ad); ad.close(); if (aenc.encodeQueueSize > 30) await sleep(2); if (err) throw err;
+      aenc.encode(ad); ad.close(); if (off % 480000 === 0) { setMsg('expMsg', 'Preparando audio y música: ' + Math.round(off / len * 100) + '%'); await sleep(0); } if (aenc.encodeQueueSize > 30) await sleep(2); if (err) throw err;
     }
     await aenc.flush();
     const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { err = e; } });
@@ -752,12 +888,13 @@ async function exportVideo() {
 /* ---------- Inicio ---------- */
 async function init() {
   try { await DB.open(); } catch (e) { setMsg('cfgMsg', 'Este navegador no deja guardar datos: si se recarga, se pierde lo cargado.', 'bad'); }
-  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'tono', 'anim', 'format', 'quality']) {
+  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'tono', 'anim', 'format', 'quality', 'music', 'mvol']) {
     const v = LS.get(id, null); if (v !== null) $('#' + id).value = v;
     $('#' + id).addEventListener('change', () => { LS.set(id, cfg(id)); if (id === 'format' || id === 'quality') sizePrev(); });
   }
   const vl = LS.get('voiceList', ''); if (vl) { $('#voice').innerHTML = vl; $('#voice').value = LS.get('voice', ''); }
   $('#voice').addEventListener('change', () => LS.set('voice', cfg('voice')));
+  musicSeed = (await DB.get('kv', 'seed')) || 0; if (!musicSeed) nuevaSemilla();
   const g = await DB.get('kv', 'guion'); if (g) $('#guion').value = g;
   const p = await DB.get('kv', 'plan'); if (p) $('#plan').value = p;
   updChars();
@@ -794,6 +931,9 @@ $('#clearImgs').onclick = async () => { if ($('#clearImgs').dataset.c !== '1') {
 $('#mvL').onclick = () => moveImg(-1); $('#mvR').onclick = () => moveImg(1); $('#rmImg').onclick = removeImg;
 $('#playPrev').onclick = playPrev; $('#stopPrev').onclick = stopPrev;
 $('#exportBtn').onclick = exportVideo;
+$('#testMusic').onclick = escucharMusica;
+$('#newMusic').onclick = () => { nuevaSemilla(); escucharMusica(); };
+for (const id of ['music', 'mvol']) $('#' + id).addEventListener('change', () => { $('#musicAudio').pause(); $('#musicAudio').hidden = true; });
 $('#resetBtn').onclick = async () => {
   const b = $('#resetBtn');
   if (b.dataset.c !== '1') { b.dataset.c = '1'; b.textContent = 'Tocá de nuevo para borrar todo'; setTimeout(() => { b.dataset.c = ''; b.textContent = 'Empezar de cero'; }, 3000); return; }
@@ -801,7 +941,7 @@ $('#resetBtn').onclick = async () => {
   S.imgs = []; S.sents = []; S.pcm = null; S.dur = 0; selImg = -1; clearBmps();
   S.raw = null; await DB.clear('imgs'); for (const k of ['order', 'audio', 'sents', 'guion', 'plan']) await DB.del('kv', k);
   $('#guion').value = ''; $('#plan').value = ''; $('#voiceAudio').hidden = true; $('#dlAudio').hidden = true; $('#dlVideo').hidden = true;
-  updChars(); renderGrid(); planCheck(); setMsg('voiceMsg', ''); setMsg('imgMsg', ''); setMsg('expMsg', ''); setMsg('resetMsg', 'Listo, todo en blanco.', 'ok');
+  nuevaSemilla(); updChars(); renderGrid(); planCheck(); setMsg('voiceMsg', ''); setMsg('imgMsg', ''); setMsg('expMsg', ''); setMsg('resetMsg', 'Listo, todo en blanco.', 'ok');
 };
 init();
 }
