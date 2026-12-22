@@ -40,7 +40,7 @@ audio{width:100%;margin-top:8px}
 </head>
 <body>
 <header>
-<h1>Armador <small style="font-size:.5em;opacity:.6">v2 · voz del canal</small></h1>
+<h1>Armador <small style="font-size:.5em;opacity:.6">v3 · menos memoria</small></h1>
 <p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
@@ -231,6 +231,17 @@ function makeWav(f32, rate) {
   for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, f32[i])); dv.setInt16(44 + i * 2, v < 0 ? v * 32768 : v * 32767, true); }
   return new Blob([buf], { type: 'audio/wav' });
 }
+/* Lee el audio directo a 24 kHz (la mitad de memoria que a 48 kHz) y lo deja en un solo canal. */
+async function decodeLight(blob) {
+  const ctx = new OfflineAudioContext(1, 1, 24000);
+  const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+  const pcm = buf.getChannelData(0), nc = buf.numberOfChannels;
+  if (nc > 1) {
+    for (let c = 1; c < nc; c++) { const d = buf.getChannelData(c); for (let i = 0; i < pcm.length; i++) pcm[i] += d[i]; }
+    for (let i = 0; i < pcm.length; i++) pcm[i] /= nc;
+  }
+  return { pcm, rate: buf.sampleRate };
+}
 function resample(f32, from, to) {
   if (from === to) return f32;
   const n = Math.floor(f32.length * to / from); const out = new Float32Array(n); const k = from / to;
@@ -340,19 +351,20 @@ async function useOwnAudio(list) {
   if (!files.length) return;
   setMsg('voiceMsg', 'Leyendo el audio...'); setBar('voiceBar', 0);
   try {
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
-    const parts = []; let rate = ac.sampleRate, total = 0;
+    stopPrev(); clearBmps(); S.pcm = null; S.raw = null; // libera memoria antes de leer
+    let parts = [], rate = 24000, total = 0;
     for (let f = 0; f < files.length; f++) {
       setMsg('voiceMsg', `Leyendo audio ${f + 1} de ${files.length}...`);
-      const buf = await ac.decodeAudioData(await files[f].arrayBuffer());
-      const n = buf.length, pcm = new Float32Array(n);
-      for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) pcm[i] += d[i] / buf.numberOfChannels; }
-      parts.push(pcm); total += n; rate = buf.sampleRate; setBar('voiceBar', (f + 1) / files.length);
+      const d = await decodeLight(files[f]);
+      parts.push(d.pcm); total += d.pcm.length; rate = d.rate; setBar('voiceBar', (f + 1) / files.length);
     }
-    ac.close();
-    const gap = files.length > 1 ? Math.round(rate * 0.4) : 0;
-    const pcm = new Float32Array(total + gap * (parts.length - 1)); let p = 0;
-    parts.forEach((a, i) => { pcm.set(a, p); p += a.length + (i < parts.length - 1 ? gap : 0); });
+    let pcm = parts[0];
+    if (parts.length > 1) {
+      const gap = Math.round(rate * 0.4);
+      pcm = new Float32Array(total + gap * (parts.length - 1)); let p = 0;
+      parts.forEach((a, i) => { pcm.set(a, p); p += a.length + (i < parts.length - 1 ? gap : 0); });
+    }
+    parts = null;
     let fin = pcm, saved = 0;
     if (cfg('clean') === '1') { setMsg('voiceMsg', 'Limpiando pausas y cortes...'); await sleep(30); const r = cleanAudio(pcm, rate); fin = r.pcm; saved = r.removed; }
     S.raw = fin; S.rawRate = rate;
@@ -402,8 +414,8 @@ function tonoName() { const o = $('#tono').selectedOptions[0]; return o ? o.text
 async function reTone() {
   if (!S.pcm) return;
   if (!S.raw) return setMsg('voiceMsg', 'Para cambiar la voz, volvé a subir el audio de CapCut (tocá Subir audio de CapCut).', 'bad');
-  setMsg('voiceMsg', 'Cambiando la voz...'); await sleep(30);
   let pcm = S.raw, rate = S.rawRate;
+  setMsg('voiceMsg', 'Cambiando la voz...'); await sleep(30);
   if (cfg('tono') !== 'normal') { const r = await toneVoice(pcm, rate, cfg('tono')); pcm = r.pcm; rate = r.rate; }
   S.pcm = pcm; S.rate = rate; S.dur = pcm.length / rate; S.audioSrc = { kind: 'pcm' };
   S.sents = estimateTimes(splitText(cfg('guion')), pcm, rate);
@@ -478,6 +490,7 @@ async function addFiles(list) {
     }
     if (!ok) fails.push(files[i].name);
     setBar('imgBar', (i + 1) / files.length);
+    await sleep(30);
   }
   await saveOrder(); renderGrid(); setBar('imgBar', null); busyImgs = false;
   setMsg('imgMsg', `Listo: ${S.imgs.length} imágenes en total.` + (fails.length ? `\nNo se pudieron cargar: ${fails.join(', ')}. Volvé a agregarlas.` : ''), fails.length ? 'bad' : 'ok');
@@ -700,12 +713,13 @@ async function exportVideo() {
     let err = null;
     const { shots } = schedule(), dur = S.dur, total = Math.ceil(dur * fps);
     setMsg('expMsg', 'Preparando audio...'); setBar('expBar', 0);
-    const pcm = resample(S.pcm, S.rate, 48000);
+    const src = S.pcm, k = S.rate / 48000, len = Math.floor(src.length / k);
     const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { err = e; } });
     aenc.configure(au.c);
-    for (let off = 0; off < pcm.length; off += 4800) {
-      const n = Math.min(4800, pcm.length - off);
-      const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: n, numberOfChannels: 1, timestamp: Math.round(off / 48 * 1000), data: pcm.slice(off, off + n) });
+    for (let off = 0; off < len; off += 4800) {
+      const n = Math.min(4800, len - off), data = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const x = (off + i) * k, a = Math.floor(x), f = x - a; data[i] = src[a] * (1 - f) + src[Math.min(a + 1, src.length - 1)] * f; }
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: n, numberOfChannels: 1, timestamp: Math.round(off / 48 * 1000), data });
       aenc.encode(ad); ad.close(); if (aenc.encodeQueueSize > 30) await sleep(2); if (err) throw err;
     }
     await aenc.flush();
@@ -754,7 +768,7 @@ async function init() {
   if (au) {
     try {
       if (au.kind !== 'file') { const i16 = new Int16Array(au.pcm); S.pcm = new Float32Array(i16.length); for (let i = 0; i < i16.length; i++) S.pcm[i] = i16[i] / 32768; S.rate = au.rate; S.audioSrc = { kind: au.kind }; }
-      else { const ac = new (window.AudioContext || window.webkitAudioContext)(); const buf = await ac.decodeAudioData(await au.blob.arrayBuffer()); ac.close(); const n = buf.length; S.pcm = new Float32Array(n); for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) S.pcm[i] += d[i] / buf.numberOfChannels; } S.rate = buf.sampleRate; S.audioSrc = { kind: 'file', blob: au.blob }; }
+      else { const d = await decodeLight(au.blob); S.pcm = d.pcm; S.rate = d.rate; S.audioSrc = { kind: 'file', blob: au.blob }; }
       S.dur = S.pcm.length / S.rate; S.sents = ss || []; showAudio(); setMsg('voiceMsg', `Audio guardado: ${fmtT(S.dur)}.`, 'ok');
       if (!S.sents.length && cfg('guion').trim() && S.audioSrc.kind !== 'tts') { S.sents = estimateTimes(splitText(cfg('guion')), S.pcm, S.rate); await DB.set('kv', 'sents', S.sents); }
     } catch (e) {}
