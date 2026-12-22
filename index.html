@@ -7,6 +7,7 @@
 <style>
 :root{--bg:#101418;--card:#1a2027;--line:#2b333d;--ink:#eef1f4;--soft:#9aa6b2;--gold:#e0b44c;--ok:#5cc98a;--bad:#ff7b6b}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 header{padding:18px 16px 6px}
 h1{margin:0;font-size:26px;color:var(--gold)}
@@ -40,7 +41,7 @@ audio{width:100%;margin-top:8px}
 </head>
 <body>
 <header>
-<h1>Armador <small style="font-size:.5em;opacity:.6">v5 · voces por canal</small></h1>
+<h1>Armador <small style="font-size:.5em;opacity:.6">v6 · un canal, una voz y su música</small></h1>
 <p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
@@ -76,13 +77,20 @@ audio{width:100%;margin-top:8px}
 </details>
 </section>
 
+<section style="border-color:var(--gold)">
+<h2>📺 ¿De qué canal es este video?</h2>
+<select id="canal"><option value="">Elegí el canal</option><option value="religioso">Canal religioso</option><option value="piedra">Sabiduría de Piedra</option><option value="oro">Oro Quieto</option><option value="polvo">Polvo de Imperios</option></select>
+<div class="msg" id="canalMsg">La voz y la música cambian juntas según el canal.</div>
+</section>
+
 <section>
 <h2><b>1</b>Guion y audio</h2>
 <label for="guion">Pegá el guion completo (todos los bloques seguidos)</label>
 <textarea id="guion" placeholder="Pegá acá el texto..."></textarea>
 <small id="chars">0 caracteres</small><br>
-<label for="tono">Voz del canal (elegila antes de subir el audio)</label>
-<select id="tono"><option value="normal">Normal (sin retoque)</option><option value="religioso">Canal religioso: grave, pausada, eco de iglesia</option><option value="legion">Sabiduría de Piedra: serena, con aire y pausas largas</option><option value="oro">Oro Quieto: cercana, clara y firme</option><option value="polvo">Polvo de Imperios: narrador profundo de documental</option></select>
+<label for="retoque">Retocar la voz con el estilo del canal</label>
+<select id="retoque"><option value="1">Sí</option><option value="0">No</option></select>
+<select id="tono" hidden><option value="normal">Normal (sin retoque)</option><option value="religioso">Canal religioso: grave, pausada, eco de iglesia</option><option value="legion">Sabiduría de Piedra: serena, con aire y pausas largas</option><option value="oro">Oro Quieto: cercana, clara y firme</option><option value="polvo">Polvo de Imperios: narrador profundo de documental</option></select>
 <label class="btn main" for="ownAudio">Subir audio de CapCut</label>
 <input id="ownAudio" type="file" accept="audio/*" multiple hidden>
 <div class="msg">Podés elegir los bloques juntos (1, 2, 3, 4): se unen solos en orden. El guion de arriba sirve para los subtítulos y para ubicar las imágenes.</div>
@@ -96,10 +104,9 @@ audio{width:100%;margin-top:8px}
 <section>
 <h2>🎵 Música de fondo</h2>
 <div class="row">
-<div><label for="music">Estilo del canal</label>
-<select id="music"><option value="no">Sin música</option><option value="religioso">Canal religioso</option><option value="piedra">Sabiduría de Piedra</option><option value="oro">Oro Quieto</option><option value="polvo">Polvo de Imperios</option></select></div>
+<div hidden><select id="music"><option value="no">Sin música</option><option value="religioso">Canal religioso</option><option value="piedra">Sabiduría de Piedra</option><option value="oro">Oro Quieto</option><option value="polvo">Polvo de Imperios</option></select></div>
 <div><label for="mvol">Volumen</label>
-<select id="mvol"><option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.5">Fuerte</option></select></div>
+<select id="mvol"><option value="0">Sin música</option><option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.5">Fuerte</option></select></div>
 </div>
 <button id="testMusic">▶ Escuchar 30 segundos</button><button id="newMusic">Otra melodía</button>
 <audio id="musicAudio" controls hidden></audio>
@@ -339,7 +346,7 @@ async function genVoice() {
       for (let k = 0; k < a.length; k++) pcm[p + k] = a[k] / 32768;
       p += a.length; s.end = p / rate; p += Math.round(rate * (s.para ? pause * 2.2 : pause));
     });
-    nuevaSemilla(); S.sents = sents; S.pcm = pcm; S.rate = rate; S.dur = total / rate; S.audioSrc = { kind: 'tts' };
+    nuevaSemilla(); tonoAudio = 'normal'; S.sents = sents; S.pcm = pcm; S.rate = rate; S.dur = total / rate; S.audioSrc = { kind: 'tts' };
     await saveAudio();
     showAudio();
     setMsg('voiceMsg', `Voz lista: ${fmtT(S.dur)} de audio, ${sents.length} frases.`, 'ok');
@@ -347,6 +354,7 @@ async function genVoice() {
   $('#genVoice').disabled = false; setBar('voiceBar', null); planCheck();
 }
 async function saveAudio() {
+  await DB.set('kv', 'tono', tonoAudio); videoViejo();
   if (S.audioSrc.kind !== 'file') {
     const i16 = new Int16Array(S.pcm.length); for (let i = 0; i < i16.length; i++) i16[i] = Math.max(-32768, Math.min(32767, S.pcm[i] * 32768));
     await DB.set('kv', 'audio', { kind: S.audioSrc.kind, rate: S.rate, pcm: i16.buffer });
@@ -382,7 +390,7 @@ async function useOwnAudio(list) {
     if (cfg('clean') === '1') { setMsg('voiceMsg', 'Limpiando pausas y cortes...'); await sleep(30); const r = cleanAudio(pcm, rate); fin = r.pcm; saved = r.removed; }
     S.raw = fin; S.rawRate = rate;
     if (cfg('tono') !== 'normal') { setMsg('voiceMsg', 'Dándole el tono del canal a la voz...'); await sleep(30); const r = await toneVoice(fin, rate, cfg('tono')); fin = r.pcm; rate = r.rate; }
-    S.pcm = fin; S.rate = rate; S.dur = fin.length / rate; S.audioSrc = { kind: 'pcm' };
+    tonoAudio = cfg('tono'); S.pcm = fin; S.rate = rate; S.dur = fin.length / rate; S.audioSrc = { kind: 'pcm' };
     S.sents = estimateTimes(splitText(cfg('guion')), fin, rate);
     nuevaSemilla();
     await saveAudio(); showAudio();
@@ -453,7 +461,7 @@ async function reTone() {
   let pcm = S.raw, rate = S.rawRate;
   setMsg('voiceMsg', 'Cambiando la voz...'); await sleep(30);
   if (cfg('tono') !== 'normal') { const r = await toneVoice(pcm, rate, cfg('tono')); pcm = r.pcm; rate = r.rate; }
-  S.pcm = pcm; S.rate = rate; S.dur = pcm.length / rate; S.audioSrc = { kind: 'pcm' };
+  tonoAudio = cfg('tono'); S.pcm = pcm; S.rate = rate; S.dur = pcm.length / rate; S.audioSrc = { kind: 'pcm' };
   S.sents = estimateTimes(splitText(cfg('guion')), pcm, rate);
   await saveAudio(); showAudio(); planCheck();
   setMsg('voiceMsg', `Voz cambiada: ${tonoName()}. Audio: ${fmtT(S.dur)}. Escuchalo abajo.`, 'ok');
@@ -516,25 +524,31 @@ const TIMBRES = {
   campana: { par: [[1, 1], [2.76, 0.28], [5.4, 0.07]], caida: 1.4 },
   cuenco:  { par: [[1, 1], [1.004, 0.8], [2.71, 0.3]], caida: 3.2 },
   cuerda:  { par: [[1, 1], [2, 0.45], [3, 0.2], [4, 0.08]], caida: 0.6 },
-  pulso:   { par: [[1, 1]], caida: 0.25 }
+  pulso:   { par: [[1, 1]], caida: 0.25 },
+  celesta: { par: [[1, 1], [4, 0.22]], caida: 0.9 },
+  marimba: { par: [[1, 1], [3.9, 0.3]], caida: 0.28 },
+  piano:   { par: [[1, 1], [2, 0.3], [3, 0.1]], caida: 1.1 },
+  flauta:  { par: [[1, 1], [2, 0.12]], ata: 0.35, sue: 0.8, dura: 3 }
 };
+const VARIANTES = { religioso: ['campana', 'celesta', 'flauta'], piedra: ['cuenco', 'flauta', 'celesta'], oro: ['cuerda', 'marimba', 'piano'], polvo: ['cuerda', 'flauta', 'campana'] };
 function azar(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function componer(estilo, seed, dur) {
   const E = ESTILOS[estilo], r = azar(seed), entre = (a, b) => a + (b - a) * r();
-  const raiz = E.raiz + Math.floor(r() * 7) - 3, n = E.escala.length, ev = [];
+  const V = VARIANTES[estilo][seed % 3], vel = [1, 0.78, 1.3][seed % 3];
+  const raiz = E.raiz + [-3, 0, 4][seed % 3], n = E.escala.length, ev = [];
   const hz = (g, oct) => 440 * Math.pow(2, (raiz + 12 * (oct + Math.floor(g / n)) + E.escala[((g % n) + n) % n] - 69) / 12);
   const nota = (t, d, f, amp, tim) => ev.push({ t, d, f, amp, tim });
   const salto = n === 5 ? 1 : 2;
   let grado = 0, t = 0;
   while (t < dur) {
-    const largo = entre(E.seg[0], E.seg[1]);
+    const largo = entre(E.seg[0], E.seg[1]) * vel;
     for (let v = 0; v < 3; v++) nota(t, largo + 2, hz(grado + v * salto, 0), 0.16, E.colchon);
     nota(t, largo + 2, hz(grado, -1), 0.2 * E.grave, 'grave');
     let paso = Math.floor(r() * 3);
-    for (let u = t + entre(0.3, E.cada[1]); u < t + largo; u += entre(E.cada[0], E.cada[1])) {
+    for (let u = t + entre(0.3, E.cada[1]); u < t + largo; u += entre(E.cada[0], E.cada[1]) * vel) {
       paso = Math.max(0, Math.min(5, paso + Math.floor(r() * 5) - 2));
-      const tim = TIMBRES[E.toque];
-      nota(u, tim.caida * 4, hz(grado + paso * (salto === 1 ? 1 : 2), 1), entre(0.08, 0.14), E.toque);
+      const tim = TIMBRES[V];
+      nota(u, tim.dura || tim.caida * 4, hz(grado + paso * (salto === 1 ? 1 : 2), 1), entre(0.08, 0.14), V);
     }
     const otros = E.acordes.filter(x => x !== grado); grado = otros[Math.floor(r() * otros.length)];
     t += largo;
@@ -608,17 +622,27 @@ function mezclador(pcm, rate, estilo, seed, vol) {
   };
   return i => { while (i >= pos) bloque(); return i >= curIni ? cur[i - curIni] : prev[i - prevIni]; };
 }
-let musicSeed = 0, musicUrl = null;
-function nuevaSemilla() { musicSeed = (Math.random() * 4294967295) >>> 0 || 1; DB.set('kv', 'seed', musicSeed); $('#musicAudio').hidden = true; $('#musicAudio').pause(); }
+let musicSeed = 0, musicUrl = null, tonoAudio = 'normal';
+/* Si cambia algo, se esconde el video anterior para no descargar uno viejo */
+function videoViejo() { if ($('#dlVideo').hidden) return; $('#dlVideo').hidden = true; setMsg('expMsg', 'Cambiaste algo: tocá Crear video de nuevo.'); }
+function aplicarCanal() {
+  const c = cfg('canal');
+  $('#music').value = c || 'no';
+  $('#tono').value = c && cfg('retoque') === '1' ? (c === 'piedra' ? 'legion' : c) : 'normal';
+  $('#musicAudio').pause(); $('#musicAudio').hidden = true; setMsg('musicMsg', ''); videoViejo();
+}
+async function cambiarCanal() { LS.set('canal', cfg('canal')); LS.set('retoque', cfg('retoque')); aplicarCanal(); if (S.pcm && cfg('tono') !== tonoAudio) await reTone(); }
+function nuevaSemilla() { const antes = musicSeed % 3; musicSeed = 3 * (1 + Math.floor(Math.random() * 1e9)) + (antes + 1) % 3; videoViejo(); DB.set('kv', 'seed', musicSeed); $('#musicAudio').hidden = true; $('#musicAudio').pause(); }
 async function escucharMusica() {
-  if (cfg('music') === 'no') return setMsg('musicMsg', 'Primero elegí el estilo del canal.', 'bad');
+  if (!cfg('canal')) return setMsg('musicMsg', 'Primero elegí el canal, arriba de todo.', 'bad');
+  if (cfg('mvol') === '0') return setMsg('musicMsg', 'El volumen está en Sin música.', 'bad');
   setMsg('musicMsg', 'Preparando la muestra...'); await sleep(30);
   const rate = S.pcm ? S.rate : 24000, pcm = S.pcm ? S.pcm.subarray(0, Math.min(S.pcm.length, rate * 30)) : new Float32Array(rate * 30);
   const mix = mezclador(pcm, rate, cfg('music'), musicSeed, parseFloat(cfg('mvol'))), out = new Float32Array(pcm.length);
   for (let i = 0; i < out.length; i++) out[i] = mix(i);
   if (musicUrl) URL.revokeObjectURL(musicUrl); musicUrl = URL.createObjectURL(makeWav(out, rate));
   const a = $('#musicAudio'); a.src = musicUrl; a.hidden = false; stopPrev(); a.play().catch(() => {});
-  setMsg('musicMsg', S.pcm ? 'Así suena con tu voz.' : 'Sin voz todavía: así suena la música sola.', 'ok');
+  setMsg('musicMsg', `${$('#canal').selectedOptions[0].textContent} · melodía con ${VARIANTES[cfg('music')][musicSeed % 3]}. ${S.pcm ? 'Así suena con tu voz.' : 'Así suena sola.'}`, 'ok');
 }
 
 /* ---------- Imágenes ---------- */
@@ -853,6 +877,8 @@ async function exportVideo() {
   if (exporting) return;
   if (!S.imgs.length) return setMsg('expMsg', 'Faltan las imágenes.', 'bad');
   if (!S.pcm) return setMsg('expMsg', 'Falta el audio (paso 1).', 'bad');
+  if (!cfg('canal')) return setMsg('expMsg', 'Elegí el canal, arriba de todo.', 'bad');
+  if (S.audioSrc.kind !== 'tts' && cfg('tono') !== tonoAudio) return setMsg('expMsg', 'La voz es de otro canal. Volvé a subir el audio (paso 1).', 'bad');
   if (!window.VideoEncoder || !window.AudioEncoder || !window.Mp4Muxer) return setMsg('expMsg', 'Este navegador no puede crear videos. Usá Chrome actualizado.', 'bad');
   exporting = true; stopPrev(); $('#exportBtn').disabled = true; $('#dlVideo').hidden = true;
   let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -871,7 +897,7 @@ async function exportVideo() {
     const { shots } = schedule(), dur = S.dur, total = Math.ceil(dur * fps);
     setMsg('expMsg', 'Preparando audio...'); setBar('expBar', 0);
     const src = S.pcm, k = S.rate / 48000, len = Math.floor(src.length / k), last = src.length - 1;
-    const voz = cfg('music') === 'no' ? i => src[i] : mezclador(src, S.rate, cfg('music'), musicSeed, parseFloat(cfg('mvol')));
+    const voz = cfg('mvol') === '0' ? i => src[i] : mezclador(src, S.rate, cfg('music'), musicSeed, parseFloat(cfg('mvol')));
     const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { err = e; } });
     aenc.configure(au.c);
     for (let off = 0; off < len; off += 4800) {
@@ -900,7 +926,7 @@ async function exportVideo() {
     await venc.flush(); muxer.finalize();
     const blob = new Blob(joinParts(parts), { type: 'video/mp4' });
     if (videoUrl) URL.revokeObjectURL(videoUrl); videoUrl = URL.createObjectURL(blob);
-    const dl = $('#dlVideo'); dl.href = videoUrl; dl.download = 'video-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.mp4'; dl.hidden = false;
+    const dl = $('#dlVideo'); dl.href = videoUrl; dl.download = cfg('canal') + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.mp4'; dl.hidden = false;
     setBar('expBar', 1); setMsg('expMsg', `¡Video listo! ${fmtT(dur)} · ${(blob.size / 1048576).toFixed(0)} MB. Tocá Descargar video.`, 'ok');
   } catch (e) { setMsg('expMsg', 'No se pudo crear el video: ' + (e.message || e), 'bad'); }
   if (lock) lock.release().catch(() => {});
@@ -910,12 +936,13 @@ async function exportVideo() {
 /* ---------- Inicio ---------- */
 async function init() {
   try { await DB.open(); } catch (e) { setMsg('cfgMsg', 'Este navegador no deja guardar datos: si se recarga, se pierde lo cargado.', 'bad'); }
-  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'tono', 'anim', 'format', 'quality', 'music', 'mvol']) {
+  for (const id of ['key', 'lang', 'rate', 'pause', 'subs', 'clean', 'anim', 'format', 'quality', 'mvol', 'canal', 'retoque']) {
     const v = LS.get(id, null); if (v !== null) $('#' + id).value = v;
     $('#' + id).addEventListener('change', () => { LS.set(id, cfg(id)); if (id === 'format' || id === 'quality') sizePrev(); });
   }
   const vl = LS.get('voiceList', ''); if (vl) { $('#voice').innerHTML = vl; $('#voice').value = LS.get('voice', ''); }
   $('#voice').addEventListener('change', () => LS.set('voice', cfg('voice')));
+  aplicarCanal(); tonoAudio = (await DB.get('kv', 'tono')) || 'normal';
   musicSeed = (await DB.get('kv', 'seed')) || 0; if (!musicSeed) nuevaSemilla();
   const g = await DB.get('kv', 'guion'); if (g) $('#guion').value = g;
   const p = await DB.get('kv', 'plan'); if (p) $('#plan').value = p;
@@ -945,7 +972,9 @@ $('#plan').addEventListener('input', () => { clearTimeout(tP); tP = setTimeout((
 $('#loadVoices').onclick = loadVoices;
 $('#testVoice').onclick = testVoice;
 $('#genVoice').onclick = genVoice;
-$('#tono').addEventListener('change', reTone);
+$('#canal').addEventListener('change', cambiarCanal);
+$('#retoque').addEventListener('change', cambiarCanal);
+$('#mvol').addEventListener('change', videoViejo);
 $('#ownAudio').onchange = e => { useOwnAudio(e.target.files); e.target.value = ''; };
 $('#dlAudio').onclick = () => { const a = document.createElement('a'); a.href = audioUrl; a.download = 'voz.wav'; document.body.append(a); a.click(); a.remove(); };
 $('#files').onchange = e => { if (!busyImgs) addFiles(e.target.files); e.target.value = ''; };
@@ -955,13 +984,13 @@ $('#playPrev').onclick = playPrev; $('#stopPrev').onclick = stopPrev;
 $('#exportBtn').onclick = exportVideo;
 $('#testMusic').onclick = escucharMusica;
 $('#newMusic').onclick = () => { nuevaSemilla(); escucharMusica(); };
-for (const id of ['music', 'mvol']) $('#' + id).addEventListener('change', () => { $('#musicAudio').pause(); $('#musicAudio').hidden = true; });
+for (const id of ['mvol']) $('#' + id).addEventListener('change', () => { $('#musicAudio').pause(); $('#musicAudio').hidden = true; });
 $('#resetBtn').onclick = async () => {
   const b = $('#resetBtn');
   if (b.dataset.c !== '1') { b.dataset.c = '1'; b.textContent = 'Tocá de nuevo para borrar todo'; setTimeout(() => { b.dataset.c = ''; b.textContent = 'Empezar de cero'; }, 3000); return; }
   b.dataset.c = ''; b.textContent = 'Empezar de cero'; stopPrev();
   S.imgs = []; S.sents = []; S.pcm = null; S.dur = 0; selImg = -1; clearBmps();
-  S.raw = null; await DB.clear('imgs'); for (const k of ['order', 'audio', 'sents', 'guion', 'plan']) await DB.del('kv', k);
+  S.raw = null; tonoAudio = 'normal'; $('#canal').value = ''; LS.set('canal', ''); aplicarCanal(); await DB.clear('imgs'); for (const k of ['order', 'audio', 'sents', 'guion', 'plan']) await DB.del('kv', k);
   $('#guion').value = ''; $('#plan').value = ''; $('#voiceAudio').hidden = true; $('#dlAudio').hidden = true; $('#dlVideo').hidden = true;
   nuevaSemilla(); updChars(); renderGrid(); planCheck(); setMsg('voiceMsg', ''); setMsg('imgMsg', ''); setMsg('expMsg', ''); setMsg('resetMsg', 'Listo, todo en blanco.', 'ok');
 };
