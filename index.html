@@ -40,7 +40,7 @@ audio{width:100%;margin-top:8px}
 </head>
 <body>
 <header>
-<h1>Armador <small style="font-size:.5em;opacity:.6">v4.1 · con música</small></h1>
+<h1>Armador <small style="font-size:.5em;opacity:.6">v5 · voces por canal</small></h1>
 <p>Audio, imágenes, plan y video final. Todo queda guardado en este navegador.</p>
 </header>
 <main>
@@ -82,7 +82,7 @@ audio{width:100%;margin-top:8px}
 <textarea id="guion" placeholder="Pegá acá el texto..."></textarea>
 <small id="chars">0 caracteres</small><br>
 <label for="tono">Voz del canal (elegila antes de subir el audio)</label>
-<select id="tono"><option value="normal">Normal (sin retoque)</option><option value="religioso">Canal religioso: paz, grave y cálida, eco de iglesia suave</option><option value="legion">Legión 1 %: calma, grave, eco de templo leve</option><option value="oro">Oro Quieto: firme y cálida, sin eco</option></select>
+<select id="tono"><option value="normal">Normal (sin retoque)</option><option value="religioso">Canal religioso: grave, pausada, eco de iglesia</option><option value="legion">Sabiduría de Piedra: serena, con aire y pausas largas</option><option value="oro">Oro Quieto: cercana, clara y firme</option><option value="polvo">Polvo de Imperios: narrador profundo de documental</option></select>
 <label class="btn main" for="ownAudio">Subir audio de CapCut</label>
 <input id="ownAudio" type="file" accept="audio/*" multiple hidden>
 <div class="msg">Podés elegir los bloques juntos (1, 2, 3, 4): se unen solos en orden. El guion de arriba sirve para los subtítulos y para ubicar las imágenes.</div>
@@ -395,10 +395,26 @@ async function useOwnAudio(list) {
 }
 /* Tono por canal: más grave (un poco más lenta), más cálida, compresión suave y eco opcional. Trabaja a 24 kHz para no llenar la memoria del celular. */
 const TONOS = {
-  religioso: { speed: 0.93, low: 5, mud: -2, high: -4.5, eco: 0.28, ecoLen: 2.6 },
-  legion:    { speed: 0.94, low: 4.5, mud: -2, high: -5, eco: 0.18, ecoLen: 1.8 },
-  oro:       { speed: 0.96, low: 4, mud: -2.5, high: -3, eco: 0, ecoLen: 0 }
+  religioso: { speed: 0.90, low: 6,   mud: -3, pres: -1,  high: -5, drive: 1.4, eco: 0.34, ecoLen: 2.8, pausa: 0.28, vaiven: 0.012 },
+  legion:    { speed: 0.93, low: 3,   mud: -2, pres: -3,  high: -2, drive: 1.1, eco: 0.22, ecoLen: 2.2, pausa: 0.45, vaiven: 0.010 },
+  oro:       { speed: 0.985, low: 3,  mud: -4, pres: 3.5, high: 0,  drive: 1.8, eco: 0.04, ecoLen: 0.4, pausa: 0.08, vaiven: 0.015 },
+  polvo:     { speed: 0.875, low: 7.5, mud: -4, pres: 2.5, high: -3, drive: 2.4, eco: 0.13, ecoLen: 1.2, pausa: 0.18, vaiven: 0.018 }
 };
+/* Alarga un poco las pausas, cada una distinta, para que no suene tan pareja */
+function respirar(pcm, rate, extra) {
+  const win = Math.round(rate * 0.01), nw = Math.floor(pcm.length / win), cortes = [];
+  let run = 0;
+  for (let w = 0; w < nw; w++) {
+    let e = 0; for (let i = w * win; i < (w + 1) * win; i++) e += pcm[i] * pcm[i];
+    if (Math.sqrt(e / win) < 0.008) { run++; continue; }
+    if (run >= 22 && w > run) cortes.push([(w - Math.floor(run / 2)) * win, Math.round(rate * extra * (0.5 + Math.random()))]);
+    run = 0;
+  }
+  const out = new Float32Array(pcm.length + cortes.reduce((a, c) => a + c[1], 0)); let o = 0, d = 0;
+  for (const [x, n] of cortes) { out.set(pcm.subarray(d, x), o); o += x - d + n; d = x; }
+  out.set(pcm.subarray(d), o);
+  return out;
+}
 function makeEcho(ctx, secs) {
   const n = Math.round(ctx.sampleRate * secs), ir = ctx.createBuffer(1, n, ctx.sampleRate), d = ir.getChannelData(0);
   let lp = 0; for (let i = 0; i < n; i++) { const t = i / n; lp = lp * 0.6 + (Math.random() * 2 - 1) * 0.4; d[i] = lp * Math.pow(1 - t, 3) * (i < ctx.sampleRate * 0.02 ? i / (ctx.sampleRate * 0.02) : 1); }
@@ -406,17 +422,20 @@ function makeEcho(ctx, secs) {
 }
 async function toneVoice(pcm, rate, name) {
   const T = TONOS[name]; if (!T) return { pcm, rate };
-  const R = 24000, src0 = resample(pcm, rate, R);
-  const outLen = Math.ceil(src0.length / T.speed + R * (T.ecoLen || 0.1));
+  const R = 24000, src0 = respirar(resample(pcm, rate, R), R, T.pausa);
+  const outLen = Math.ceil(src0.length / (T.speed * (1 - T.vaiven)) + R * (T.ecoLen || 0.1));
   const ctx = new OfflineAudioContext(1, outLen, R);
   const buf = ctx.createBuffer(1, src0.length, R); buf.copyToChannel(src0, 0);
   const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = T.speed;
+  for (let t = 2; t < outLen / R; t += 2 + Math.random() * 2) src.playbackRate.linearRampToValueAtTime(T.speed * (1 + (Math.random() * 2 - 1) * T.vaiven), t);
   const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 70;
   const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 220; low.gain.value = T.low;
   const mud = ctx.createBiquadFilter(); mud.type = 'peaking'; mud.frequency.value = 450; mud.Q.value = 1; mud.gain.value = T.mud;
   const high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 6000; high.gain.value = T.high;
   const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.2;
-  src.connect(hp); hp.connect(low); low.connect(mud); mud.connect(high); high.connect(comp);
+  const pres = ctx.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 3000; pres.Q.value = 0.9; pres.gain.value = T.pres;
+  const sat = ctx.createWaveShaper(), curva = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; curva[i] = Math.tanh(T.drive * x) / Math.tanh(T.drive); } sat.curve = curva;
+  src.connect(hp); hp.connect(low); low.connect(mud); mud.connect(pres); pres.connect(high); high.connect(sat); sat.connect(comp);
   const dry = ctx.createGain(); dry.gain.value = 1; comp.connect(dry); dry.connect(ctx.destination);
   if (T.eco > 0) { const cv = ctx.createConvolver(); cv.normalize = true; cv.buffer = makeEcho(ctx, T.ecoLen); const wet = ctx.createGain(); wet.gain.value = T.eco; comp.connect(cv); cv.connect(wet); wet.connect(ctx.destination); }
   src.start(0);
